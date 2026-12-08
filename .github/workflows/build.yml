@@ -1,0 +1,57 @@
+name: Sealed Apple builder
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Reviewed private commit, exactly 40 lowercase hex characters
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: sealed-${{ github.ref }}-${{ inputs.source_sha }}
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == 'taikulayyds/Minis-Build-Actions'
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme: [rootless, roothide]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Runner tools only
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          brew install dpkg xz ldid age make
+      - name: Pinned private build and encrypted evidence
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          PRIVATE_SOURCE_SSH_KEY: ${{ secrets.PRIVATE_SOURCE_SSH_KEY }}
+          AGE_RECIPIENT: ${{ vars.AGE_RECIPIENT }}
+          SCHEME: ${{ matrix.scheme }}
+        run: |
+          set -euo pipefail
+          python3 tools/pipeline.py
+      - name: Upload only sealed evidence, including rejected builds
+        if: ${{ always() && hashFiles('sealed/evidence.tar.age') != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-${{ matrix.scheme }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sealed/evidence.tar.age
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - name: Always remove transient material
+        if: always()
+        run: |
+          rm -rf -- "$RUNNER_TEMP/sealed-build" "$GITHUB_WORKSPACE/sealed"
