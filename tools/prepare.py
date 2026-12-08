@@ -22,8 +22,8 @@ def prepare(root,scheme,runner):
         need(runner(['git','-C',str(dest),'rev-parse','HEAD'],key+'-identity').decode().strip()==sha,'dependency commit')
         return dest
     theos=clone(scheme)
-    runner(['git','-C',str(theos),'submodule','update','--init','--depth=1','vendor/include','vendor/lib'],scheme+'-submodules')
-    status=runner(['git','-C',str(theos),'submodule','status','--','vendor/include','vendor/lib'],scheme+'-gitlinks').decode()
+    runner(['git','-C',str(theos),'submodule','update','--init','--depth=1','vendor/include','vendor/lib','vendor/dm.pl'],scheme+'-submodules')
+    status=runner(['git','-C',str(theos),'submodule','status','--','vendor/include','vendor/lib','vendor/dm.pl'],scheme+'-gitlinks').decode()
     need(all(not line or line[0]==' ' for line in status.splitlines()),'uninitialized or modified gitlink')
     sdkrepo=clone('sdk'); sdk=sdkrepo/'iPhoneOS16.5.sdk'
     truth=sdk_metadata(sdk)
