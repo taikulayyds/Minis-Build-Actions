@@ -1,4 +1,5 @@
 name: Sealed Apple builder
+run-name: sealed-${{ inputs.source_sha }}
 on:
   workflow_dispatch:
     inputs:
