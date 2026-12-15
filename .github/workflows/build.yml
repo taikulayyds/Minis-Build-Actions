@@ -33,6 +33,8 @@ jobs:
         run: |
           set -euo pipefail
           test -d "$DEVELOPER_DIR"
+          # The runner image ships an OpenSSL 1.1 symlink conflicting with ldid's OpenSSL 3 dependency.
+          brew unlink openssl@1.1 || true
           brew install dpkg xz ldid age make
       - name: Pinned private build and encrypted evidence
         env:
