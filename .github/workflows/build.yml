@@ -35,7 +35,15 @@ jobs:
           test -d "$DEVELOPER_DIR"
           # The runner image ships an OpenSSL 1.1 symlink conflicting with ldid's OpenSSL 3 dependency.
           brew unlink openssl@1.1 || true
+          set +e
           brew install dpkg xz ldid age make
+          brew_status=$?
+          set -e
+          # Installing/upgrading ldid's OpenSSL 3 dependency may relink over the runner's OpenSSL 1.1 link and make brew return nonzero after installing the requested tools.
+          brew unlink openssl@1.1 || true
+          if [ "$brew_status" -ne 0 ]; then
+            for tool in dpkg-deb xz ldid age gmake; do command -v "$tool" >/dev/null 2>&1 || exit "$brew_status"; done
+          fi
       - name: Pinned private build and encrypted evidence
         env:
           SOURCE_SHA: ${{ inputs.source_sha }}
