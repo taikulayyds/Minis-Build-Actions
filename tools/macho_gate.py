@@ -79,8 +79,10 @@ def chains(data, off, size, segments):
     need(auth>0,'arm64e has no authenticated chained pointers')
     return {'formats':sorted(formats),'pointers':pointers,'authenticated_pointers':auth,'slots':slots}
 
-def objc_slots(data,segs,symbols,slots):
-    need(symbols,'no exported ObjC class/metaclass symbols')
+def objc_slots(data,segs,symbols,slots,has_local_classes):
+    if not symbols:
+        need(not has_local_classes,'no exported ObjC class/metaclass symbols')
+        return {'policy':'v1-class-and-metaclass-isa-superclass-DA-address-super-b5ab','data_policy':'not applicable: no local ObjC class-list entries','classes':[]}
     classes={n.removeprefix('_OBJC_CLASS_$_') for n,v in symbols if n.startswith('_OBJC_CLASS_$_')}
     metas={n.removeprefix('_OBJC_METACLASS_$_') for n,v in symbols if n.startswith('_OBJC_METACLASS_$_')}
     need(classes and classes==metas,'class/metaclass inventory mismatch')
@@ -109,15 +111,22 @@ def thin(data):
     need(magic==0xfeedfacf and cpu==0x100000c,'not arm64 Mach-O64')
     need(sub in (0,0x80000002),'not plain arm64 or modern raw arm64e subtype')
     end=32+sizeofcmds; region(data,32,sizeofcmds)
-    pos=32; segs=[]; cs=None; cf=None; deps=[]; rpaths=[]; build=None; sym=None; weak=[]
+    pos=32; segs=[]; cs=None; cf=None; deps=[]; rpaths=[]; build=None; sym=None; weak=[]; has_local_classes=False
     for _ in range(ncmds):
         cmd,size=u(data,pos,'<II'); need(size>=8 and pos+size<=end,'bad load command')
         c=region(data,pos,size)
         if cmd==2:
             sym=u(c,8,'<4I')
         elif cmd==0x19:
-            _,_,name,vmaddr,vmsize,fileoff,filesize=u(c,0,'<II16sQQQQ')
+            _,_,name,vmaddr,vmsize,fileoff,filesize,_,_,nsects,_=u(c,0,'<II16sQQQQiiII')
             region(data,fileoff,filesize)
+            need(72+80*nsects<=len(c),'truncated Mach-O section table')
+            for i in range(nsects):
+                so=72+80*i; sectname=c[so:so+16].split(bytes([0]),1)[0]
+                if sectname in (b'__objc_classlist',b'__objc_nlclslist'):
+                    secsize=u(c,so+40,'<Q')[0]
+                    need(secsize%8==0,'invalid ObjC class-list size')
+                    has_local_classes=has_local_classes or secsize>0
             segs.append(dict(name=name.rstrip(b'\0').decode(),vmaddr=vmaddr,fileoff=fileoff,filesize=filesize))
         elif cmd==0x1d:
             need(cs is None,'duplicate signature'); cs=u(c,8,'<II')
@@ -146,7 +155,7 @@ def thin(data):
     if sub==0x80000002:
         need(cf,'missing modern arm64e chained fixups')
         result['auth_chains']=chains(data,*cf,segs)
-        result['objc_slots']=objc_slots(data,segs,objc,result['auth_chains']['slots'])
+        result['objc_slots']=objc_slots(data,segs,objc,result['auth_chains']['slots'],has_local_classes)
         del result['auth_chains']['slots']
     return result
 
