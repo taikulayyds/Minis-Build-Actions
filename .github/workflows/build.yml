@@ -1,5 +1,5 @@
 name: Sealed Apple builder
-run-name: sealed-${{ inputs.source_sha }}-intel1
+run-name: sealed-${{ inputs.scheme }}-${{ inputs.source_sha }}-intel1
 on:
   workflow_dispatch:
     inputs:
@@ -7,6 +7,15 @@ on:
         description: Reviewed private commit, exactly 40 lowercase hex characters
         required: true
         type: string
+      scheme:
+        description: Build scheme (RootHide-only avoids unrelated matrix failures)
+        required: true
+        type: choice
+        options:
+          - both
+          - rootless
+          - roothide
+        default: both
 permissions:
   contents: read
 concurrency:
@@ -14,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   build:
-    if: github.repository == 'taikulayyds/Minis-Build-Actions'
+    if: github.repository == 'taikulayyds/Minis-Build-Actions' && (inputs.scheme == 'both' || inputs.scheme == matrix.scheme)
     runs-on: macos-15-intel
     timeout-minutes: 45
     strategy:
