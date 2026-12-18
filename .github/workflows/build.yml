@@ -1,5 +1,5 @@
 name: Sealed Apple builder
-run-name: sealed-${{ inputs.scheme }}-${{ inputs.source_sha }}-intel1
+run-name: sealed-${{ inputs.scheme }}-${{ inputs.source_sha }}-arm64
 on:
   workflow_dispatch:
     inputs:
@@ -24,10 +24,12 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'taikulayyds/Minis-Build-Actions' && github.event_name == 'workflow_dispatch'
-    runs-on: macos-15-intel
+    # Apple Silicon runners receive native Homebrew bottles and avoid lengthy Intel source builds.
+    runs-on: macos-15
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
         scheme: ${{ fromJSON(inputs.scheme == 'both' && '["rootless","roothide"]' || format('["{0}"]', inputs.scheme)) }}
     env:
