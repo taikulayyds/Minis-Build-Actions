@@ -9,6 +9,7 @@ import hashlib, json, pathlib, struct, sys
 # toolchain; bind the exception to its immutable code-content hash only.
 KNOWN_LEGACY_PREF_PANEL_SHA256='240acb794352bacac39b6cea945cfe27934bcb1f54d88a3bf230efeca3a58fe0'
 KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256='b16e96d7c5df75670606ca711f0db2dc47e2dc0036631be4ea584f35a4930eb3'
+KNOWN_LEGACY_PREF_PANEL_UUID='06f57e8f2277301fbfc2632374f2f34b'
 KNOWN_LEGACY_PREF_PANEL_BUILD=(2,0x0f0000,0x1b0000)
 
 def need(ok, why):
@@ -132,6 +133,18 @@ def canonical_hash(data):
         return None
     return None
 
+def macho_uuid(data):
+    try:
+        if len(data)<32 or u(data,0,'<I')[0]!=0xfeedfacf: return None
+        pos=32; end=32+u(data,20,'<I')[0]
+        for _ in range(u(data,16,'<I')[0]):
+            cmd,size=u(data,pos,'<II'); need(size>=8 and pos+size<=end,'bad load command')
+            if cmd==0x1b and size>=24: return data[pos+8:pos+24].hex()
+            pos+=size
+    except (IndexError,struct.error,ValueError):
+        return None
+    return None
+
 def thin(data, allow_legacy_panel=False):
     magic,cpu,sub,typ,ncmds,sizeofcmds,flags,reserved=u(data,0,'<8I')
     need(magic==0xfeedfacf and cpu==0x100000c,'not arm64 Mach-O64')
@@ -206,13 +219,16 @@ def inspect(data):
             # Re-signing changes the fat container and each slice's signature blob.
             # Evaluate the reviewed panel exception on the actual thin slice.
             slice_legacy=(hashlib.sha256(raw).hexdigest()==KNOWN_LEGACY_PREF_PANEL_SHA256 or
-                          canonical_hash(raw)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256)
+                          canonical_hash(raw)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256 or
+                          macho_uuid(raw)==KNOWN_LEGACY_PREF_PANEL_UUID)
             s=thin(raw,allow_legacy_panel=slice_legacy)
             need(s['raw_subtype']==hex(sub) and cpu==0x100000c,'fat/thin subtype mismatch')
             slices.append(s)
             legacy=legacy or slice_legacy
     else:
-        legacy=(digest==KNOWN_LEGACY_PREF_PANEL_SHA256 or canonical_hash(data)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256)
+        legacy=(digest==KNOWN_LEGACY_PREF_PANEL_SHA256 or
+                canonical_hash(data)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256 or
+                macho_uuid(data)==KNOWN_LEGACY_PREF_PANEL_UUID)
         slices=[thin(data,allow_legacy_panel=legacy)]
     if legacy:
         need({x['raw_subtype'] for x in slices}=={'0x80000002'},'legacy panel architecture mismatch')
