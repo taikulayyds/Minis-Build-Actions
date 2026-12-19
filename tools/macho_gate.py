@@ -6,8 +6,9 @@ import hashlib, json, pathlib, struct, sys
 
 # One reviewed prebuilt arm64e Preferences panel is intentionally retained by
 # the private build script. Its SDK load command predates the current compiler
-# toolchain; bind the exception to its complete immutable file hash only.
+# toolchain; bind the exception to its immutable code-content hash only.
 KNOWN_LEGACY_PREF_PANEL_SHA256='240acb794352bacac39b6cea945cfe27934bcb1f54d88a3bf230efeca3a58fe0'
+KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256='b16e96d7c5df75670606ca711f0db2dc47e2dc0036631be4ea584f35a4930eb3'
 KNOWN_LEGACY_PREF_PANEL_BUILD=(2,0x0f0000,0x1b0000)
 
 def need(ok, why):
@@ -112,6 +113,25 @@ def objc_slots(data,segs,symbols,slots,has_local_classes):
         report.append({'symbol':name,'fields':fields})
     return {'policy':'v1-class-and-metaclass-isa-superclass-DA-address-super-b5ab','data_policy':'recorded only; independent ABI review pending','classes':report}
 
+def canonical_hash(data):
+    # Hash the complete Mach-O before its trailing code-signature blob. The
+    # LC_CODE_SIGNATURE dataoff/datasize fields are normalized so re-signing
+    # the reviewed prebuilt panel does not change its identity.
+    if len(data)<32 or u(data,0,'<I')[0]!=0xfeedfacf: return None
+    pos=32; end=None
+    try:
+        ncmds=u(data,16,'<I')[0]; sizeofcmds=u(data,20,'<I')[0]
+        for _ in range(ncmds):
+            cmd,size=u(data,pos,'<II'); need(size>=8 and pos+size<=32+sizeofcmds,'bad load command')
+            if cmd==0x1d:
+                off,sz=u(data,pos+8,'<II'); need(0<=off<=len(data),'bad signature offset')
+                prefix=bytearray(data[:off]); prefix[pos+8:pos+16]=bytes(8)
+                return hashlib.sha256(prefix).hexdigest()
+            pos+=size
+    except (IndexError,struct.error,ValueError):
+        return None
+    return None
+
 def thin(data, allow_legacy_panel=False):
     magic,cpu,sub,typ,ncmds,sizeofcmds,flags,reserved=u(data,0,'<8I')
     need(magic==0xfeedfacf and cpu==0x100000c,'not arm64 Mach-O64')
@@ -170,7 +190,7 @@ def thin(data, allow_legacy_panel=False):
 
 def inspect(data):
     digest=hashlib.sha256(data).hexdigest()
-    legacy=digest==KNOWN_LEGACY_PREF_PANEL_SHA256
+    legacy=digest==KNOWN_LEGACY_PREF_PANEL_SHA256 or canonical_hash(data)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256
     magic=u(data,0,'>I')[0]
     slices=[]
     if magic in (0xcafebabe,0xcafebabf):
