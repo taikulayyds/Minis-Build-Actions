@@ -190,9 +190,9 @@ def thin(data, allow_legacy_panel=False):
 
 def inspect(data):
     digest=hashlib.sha256(data).hexdigest()
-    legacy=digest==KNOWN_LEGACY_PREF_PANEL_SHA256 or canonical_hash(data)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256
     magic=u(data,0,'>I')[0]
     slices=[]
+    legacy=False
     if magic in (0xcafebabe,0xcafebabf):
         count=u(data,4,'>I')[0]; need(count==2,'expected exactly two architectures')
         step=20 if magic==0xcafebabe else 32
@@ -202,8 +202,18 @@ def inspect(data):
             cpu,sub,off,size,align=vals[:5]
             need(off>=8+count*step and align<=30 and off%(1<<align)==0,'invalid fat alignment')
             need(all(off+size<=a or off>=a+b for a,b in spans),'overlapping fat slices'); spans.append((off,size))
-            s=thin(region(data,off,size),allow_legacy_panel=False); need(s['raw_subtype']==hex(sub) and cpu==0x100000c,'fat/thin subtype mismatch'); slices.append(s)
-    else: slices=[thin(data,allow_legacy_panel=legacy)]
+            raw=region(data,off,size)
+            # Re-signing changes the fat container and each slice's signature blob.
+            # Evaluate the reviewed panel exception on the actual thin slice.
+            slice_legacy=(hashlib.sha256(raw).hexdigest()==KNOWN_LEGACY_PREF_PANEL_SHA256 or
+                          canonical_hash(raw)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256)
+            s=thin(raw,allow_legacy_panel=slice_legacy)
+            need(s['raw_subtype']==hex(sub) and cpu==0x100000c,'fat/thin subtype mismatch')
+            slices.append(s)
+            legacy=legacy or slice_legacy
+    else:
+        legacy=(digest==KNOWN_LEGACY_PREF_PANEL_SHA256 or canonical_hash(data)==KNOWN_LEGACY_PREF_PANEL_CANONICAL_SHA256)
+        slices=[thin(data,allow_legacy_panel=legacy)]
     if legacy:
         need({x['raw_subtype'] for x in slices}=={'0x80000002'},'legacy panel architecture mismatch')
     else:
