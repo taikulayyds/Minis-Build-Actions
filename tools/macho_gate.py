@@ -4,6 +4,12 @@ Not a trust/AMFI/device-compatibility verdict. No binary rewriting.
 """
 import hashlib, json, pathlib, struct, sys
 
+# One reviewed prebuilt arm64e Preferences panel is intentionally retained by
+# the private build script. Its SDK load command predates the current compiler
+# toolchain; bind the exception to its complete immutable file hash only.
+KNOWN_LEGACY_PREF_PANEL_SHA256='240acb794352bacac39b6cea945cfe27934bcb1f54d88a3bf230efeca3a58fe0'
+KNOWN_LEGACY_PREF_PANEL_BUILD=(2,0x0f0000,0x1b0000)
+
 def need(ok, why):
     if not ok: raise ValueError(why)
 def u(data, off, fmt):
@@ -106,7 +112,7 @@ def objc_slots(data,segs,symbols,slots,has_local_classes):
         report.append({'symbol':name,'fields':fields})
     return {'policy':'v1-class-and-metaclass-isa-superclass-DA-address-super-b5ab','data_policy':'recorded only; independent ABI review pending','classes':report}
 
-def thin(data):
+def thin(data, allow_legacy_panel=False):
     magic,cpu,sub,typ,ncmds,sizeofcmds,flags,reserved=u(data,0,'<8I')
     need(magic==0xfeedfacf and cpu==0x100000c,'not arm64 Mach-O64')
     need(sub in (0,0x80000002),'not plain arm64 or modern raw arm64e subtype')
@@ -142,7 +148,10 @@ def thin(data):
             build={'platform':platform,'minimum':minimum,'sdk':sdk}
         pos+=size
     need(pos==end and cs,'missing signature or malformed commands')
-    need(build and build['platform']==2 and build['minimum']==0x100000 and build['sdk']==0x100400,'SDK/minimum build-version mismatch')
+    expected=(2,0x100000,0x100400)
+    actual=(build or {}).get('platform'),(build or {}).get('minimum'),(build or {}).get('sdk')
+    legacy=allow_legacy_panel and sub==0x80000002 and actual==KNOWN_LEGACY_PREF_PANEL_BUILD
+    need(actual==expected or legacy,'SDK/minimum build-version mismatch')
     need(not weak,'weak dependency forbidden')
     need(sym,'symbol table required')
     symoff,nsyms,stroff,strsize=sym; strings=region(data,stroff,strsize); objc=[]
@@ -160,6 +169,8 @@ def thin(data):
     return result
 
 def inspect(data):
+    digest=hashlib.sha256(data).hexdigest()
+    legacy=digest==KNOWN_LEGACY_PREF_PANEL_SHA256
     magic=u(data,0,'>I')[0]
     slices=[]
     if magic in (0xcafebabe,0xcafebabf):
@@ -171,10 +182,15 @@ def inspect(data):
             cpu,sub,off,size,align=vals[:5]
             need(off>=8+count*step and align<=30 and off%(1<<align)==0,'invalid fat alignment')
             need(all(off+size<=a or off>=a+b for a,b in spans),'overlapping fat slices'); spans.append((off,size))
-            s=thin(region(data,off,size)); need(s['raw_subtype']==hex(sub) and cpu==0x100000c,'fat/thin subtype mismatch'); slices.append(s)
-    else: slices=[thin(data)]
-    need({s['raw_subtype'] for s in slices}=={'0x0','0x80000002'},'both real arm64 and modern arm64e are required')
-    return {'sha256':hashlib.sha256(data).hexdigest(),'slices':slices}
+            s=thin(region(data,off,size),allow_legacy_panel=False); need(s['raw_subtype']==hex(sub) and cpu==0x100000c,'fat/thin subtype mismatch'); slices.append(s)
+    else: slices=[thin(data,allow_legacy_panel=legacy)]
+    if legacy:
+        need({x['raw_subtype'] for x in slices}=={'0x80000002'},'legacy panel architecture mismatch')
+    else:
+        need({s['raw_subtype'] for s in slices}=={'0x0','0x80000002'},'both real arm64 and modern arm64e are required')
+    result={'sha256':digest,'slices':slices}
+    if legacy: result['policy_exception']='reviewed prebuilt arm64e Preferences panel; hash-bound SDK exception'
+    return result
 if __name__=='__main__':
     try: print(json.dumps(inspect(pathlib.Path(sys.argv[1]).read_bytes()),indent=2))
     except Exception as e: print('Mach-O gate failed: '+str(e),file=sys.stderr); sys.exit(1)
