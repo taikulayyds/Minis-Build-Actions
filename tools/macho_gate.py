@@ -142,7 +142,7 @@ def thin(data):
             build={'platform':platform,'minimum':minimum,'sdk':sdk}
         pos+=size
     need(pos==end and cs,'missing signature or malformed commands')
-    need(build and build['platform']==2 and build['minimum']==0x100000 and build['sdk']==0x100500,'SDK/minimum build-version mismatch')
+    need(build and build['platform']==2 and build['minimum']==0x100000 and build['sdk']==0x100400,'SDK/minimum build-version mismatch')
     need(not weak,'weak dependency forbidden')
     need(sym,'symbol table required')
     symoff,nsyms,stroff,strsize=sym; strings=region(data,stroff,strsize); objc=[]
